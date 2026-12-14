@@ -73,7 +73,7 @@ VALUES
   ('FERNANDEZ LUCIANA NAIR', '27-36821879-6', 'LCSUR', 'Buenos Aires', 'RI', NULL, NULL, 'tango'),
   ('LEADER ELECTRONIC S A', '30-67920204-5', 'LEADER', 'Capital Federal', 'RI', NULL, NULL, 'tango'),
   ('LEAL FUENTES FRANCISCO JAVIER', '23-95776884-9', 'LEALFU', 'Capital Federal', 'RI', NULL, NULL, 'tango'),
-  (NULL, '30-71044548-2', 'LEBARE', 'Capital Federal', 'CF', NULL, NULL, 'tango'),
+  ('LEBARE', '30-71044548-2', 'LEBARE', 'Capital Federal', 'CF', NULL, NULL, 'tango'),
   ('LEBBOS ALBERTO LUIS', '20-11226918-6', 'LEBBOS', 'Tucumán', 'RI', NULL, NULL, 'tango'),
   ('LEBREL FOCACCERIA S. A.', '30-71746731-7', 'LEBREL', 'Buenos Aires', 'RI', NULL, NULL, 'tango'),
   ('LECHELT WALTER GUSTAVO', '20-22260528-9', 'LECHEL', 'Chubut', 'RI', NULL, NULL, 'tango'),

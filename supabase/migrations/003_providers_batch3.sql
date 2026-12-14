@@ -340,7 +340,7 @@ VALUES
   ('PROTECCION SOLAR DINO CONTE S.A.', '30-71011447-8', 'DINOCO', 'Mendoza', 'RI', 'PEDRO MOLINA 249 Piso:4 Dpto:2', 'info@dinoconte.com', 'tango'),
   ('DIAZ NORA HILDA', '27-10476529-2', 'DINOHI', 'Capital Federal', 'RI', 'MAIPU 464 Piso:8 Dpto:134', NULL, 'tango'),
   ('ESTRUCTURAS METALICAS DIN SA ARGENTINA', '30-57902571-5', 'DINSA', 'Capital Federal', 'RI', 'MOREAU DE JUSTO A.AV 1750 Piso', 'delafuente@dinsa.com', 'tango'),
-  (NULL, '30-71489469-9', 'DIONAR', 'Capital Federal', 'CF', NULL, NULL, 'tango'),
+  ('DIONAR', '30-71489469-9', 'DIONAR', 'Capital Federal', 'CF', NULL, NULL, 'tango'),
   ('DIPAFA S.R.L.', '30-70726402-7', 'DIPAFA', 'Capital Federal', 'RI', 'ALSINA ADOLFO 1535 Piso:8 Dpto', NULL, 'tango'),
   ('DISTRITO INDUSTRIAL PATAGONIA CONSORCIO DE COOPERACION', '30-71036419-9', 'DIPAT', 'Capital Federal', 'RI', 'WASHINGTON 3085', NULL, 'tango'),
   ('DI PIETRO RICARDO MARTIN', '20-24460423-5', 'DIPIET', 'Santa Cruz', 'RI', 'CHUBUT 39', NULL, 'tango'),

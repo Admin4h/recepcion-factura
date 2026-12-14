@@ -338,7 +338,7 @@ VALUES
   ('PASTELINA SRL', '30-71693624-0', 'ISISMG', 'Capital Federal', 'RI', NULL, NULL, 'tango'),
   ('CONFITERIA ISIS S.A.', '30-69972074-3', 'ISISSA', 'Capital Federal', 'RI', NULL, NULL, 'tango'),
   ('ISOTECH SRL', '30-70829445-0', 'ISOT', 'Buenos Aires', 'RI', NULL, NULL, 'tango'),
-  (NULL, '30-71669788-2', 'ISOTRO', 'Capital Federal', 'CF', NULL, NULL, 'tango'),
+  ('ISOTRO', '30-71669788-2', 'ISOTRO', 'Capital Federal', 'CF', NULL, NULL, 'tango'),
   ('INGENIERIA TERMO ACUSTICA S R L', '30-70088423-2', 'ITA', 'Buenos Aires', 'RI', NULL, NULL, 'tango'),
   ('MIGLIORISI JOSE Y MIGLIORISI ROSARIO JOSE LUIS SOC. DE HECHO', '30-51635363-1', 'ITALMA', 'Buenos Aires', 'RI', NULL, NULL, 'tango'),
   ('ITAL PAVON S.A.', '30-70960906-4', 'ITALPA', 'Buenos Aires', 'RI', NULL, NULL, 'tango'),

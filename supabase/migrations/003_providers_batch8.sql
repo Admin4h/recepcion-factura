@@ -470,7 +470,7 @@ VALUES
   ('SALVADO HNOS S A', '30-67265440-4', 'SALVAD', 'Neuquén', 'RI', NULL, NULL, 'tango'),
   ('SAMUDIO SEGOVIA ALFREDO', '20-24123130-6', 'SAMUDI', 'Capital Federal', 'RS', NULL, NULL, 'tango'),
   ('SANCHEZ ARIEL HERNAN', '20-26663045-0', 'SANARH', 'Capital Federal', 'RI', NULL, NULL, 'tango'),
-  (NULL, '30-71244073-9', 'SANAVE', 'Capital Federal', 'CF', NULL, NULL, 'tango'),
+  ('SANAVE', '30-71244073-9', 'SANAVE', 'Capital Federal', 'CF', NULL, NULL, 'tango'),
   ('SANITARIOS BELGRANO S.R.L.', '30-71094720-8', 'SANBEL', 'Buenos Aires', 'RI', NULL, NULL, 'tango'),
   ('GRUAS SAN BLAS S A', '30-66092045-1', 'SANBLA', 'Buenos Aires', 'RI', NULL, NULL, 'tango'),
   ('SANCAM INGENIERIA S.A.', '30-71614224-4', 'SANCAM', 'Buenos Aires', 'RI', 'FRANCISCO LAURIA 2432', 'claudiaverdun@ingenieriaser.com', 'tango'),

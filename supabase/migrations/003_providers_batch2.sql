@@ -434,7 +434,7 @@ VALUES
   ('CHUBB SEGUROS ARGENTINA S A', '30-50001626-0', 'CHUBB', 'Capital Federal', 'RI', 'ALEM LEANDRO N. AV. 855 Piso:1', NULL, 'tango'),
   ('CIA. ARGENTINA DE ENCHAPADOS S.A', '30-70728579-2', 'CIAENC', 'Buenos Aires', 'RI', 'AV. GRAL FRIAS 2336 Piso:-----', 'marianol@cadesa.com.ar', 'tango'),
   ('CIA. LAS HERAS S.A.', '33-71446581-9', 'CIALAS', 'Buenos Aires', 'RI', 'ALEM 1010', NULL, 'tango'),
-  (NULL, '30-59457734-1', 'CIAPET', 'Capital Federal', 'CF', NULL, NULL, 'tango'),
+  ('CIAPET', '30-59457734-1', 'CIAPET', 'Capital Federal', 'CF', NULL, NULL, 'tango'),
   ('O A C I S A', '30-59108779-3', 'CIARDI', 'Buenos Aires', 'RI', 'LURO 7146', NULL, 'tango'),
   ('CICCARONI FEDERICO ALEJANDRO', '23-38029293-9', 'CICCAR', 'Capital Federal', 'RS', 'NAZARRE 5468', NULL, 'tango'),
   ('CIC COMPAÑIA INTEGRAL DE COMERCIO S.A.', '30-71481522-5', 'CICCOM', 'Capital Federal', 'RI', 'RIVADAVIA AV. 8868 Piso:5 Dpto', NULL, 'tango'),
