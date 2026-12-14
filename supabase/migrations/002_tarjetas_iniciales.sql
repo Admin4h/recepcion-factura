@@ -9,25 +9,25 @@
 -- en profiles, la fila se salta (WHERE p.id IS NOT NULL).
 
 -- Visa Macro
-INSERT INTO tarjetas (nombre, titular_id)
+INSERT INTO tarjetas (alias, titular_id)
 SELECT 'Visa Macro', p.id FROM profiles p WHERE p.nombre = 'Alexis Carranza'
 ON CONFLICT DO NOTHING;
-INSERT INTO tarjetas (nombre, titular_id)
+INSERT INTO tarjetas (alias, titular_id)
 SELECT 'Visa Macro', p.id FROM profiles p WHERE p.nombre = 'Santiago Tesouro'
 ON CONFLICT DO NOTHING;
 
 -- Visa Santander
-INSERT INTO tarjetas (nombre, titular_id)
+INSERT INTO tarjetas (alias, titular_id)
 SELECT 'Visa Santander', p.id FROM profiles p WHERE p.nombre = 'Alexis Carranza'
 ON CONFLICT DO NOTHING;
 
 -- Visa Galicia
-INSERT INTO tarjetas (nombre, titular_id)
+INSERT INTO tarjetas (alias, titular_id)
 SELECT 'Visa Galicia', p.id FROM profiles p WHERE p.nombre = 'Valentina Quiencke'
 ON CONFLICT DO NOTHING;
 
 -- Amex
-INSERT INTO tarjetas (nombre, titular_id)
+INSERT INTO tarjetas (alias, titular_id)
 SELECT 'Amex', p.id FROM profiles p WHERE p.nombre = 'Santiago Tesouro'
 ON CONFLICT DO NOTHING;
 
