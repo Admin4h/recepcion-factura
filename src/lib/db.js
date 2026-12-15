@@ -28,6 +28,26 @@ export function useCostCenters() {
   return { rows, reload };
 }
 
+export function useOrdenesCompra(proveedorCod) {
+  const [rows, setRows] = useState([]);
+  const [loading, setLoading] = useState(true);
+  const reload = useCallback(async () => {
+    setLoading(true);
+    let q = supabase.from('ordenes_compra').select('*').order('oc_numero', { ascending: false });
+    if (proveedorCod) q = q.eq('proveedor_cod', proveedorCod);
+    const { data } = await q;
+    setRows(data || []);
+    setLoading(false);
+  }, [proveedorCod]);
+  useEffect(() => { reload(); }, [reload]);
+  return { rows, loading, reload };
+}
+
+export async function buscarOCporProveedor(proveedorCod) {
+  const { data } = await supabase.from('ordenes_compra').select('*').eq('proveedor_cod', proveedorCod).order('oc_numero');
+  return data || [];
+}
+
 export function useProfiles() {
   const [rows, setRows] = useState([]);
   const reload = useCallback(async () => {
