@@ -472,7 +472,7 @@ function InvoiceList({ rows, onOpen, showState, compact }) {
         <tbody>{rows.map(r => (
           <tr key={r.id} className="border-t hover:bg-slate-50 cursor-pointer" onClick={() => onOpen(r)}>
             <td className="px-3 py-2 text-slate-600 whitespace-nowrap">{r.fecha_emision || r.fecha_gasto || '-'}</td>
-            <td className="px-3 py-2 font-medium">{r.razon_social || r.concepto || '-'} {r.con_oc && <span className="ml-1 text-xs px-1.5 py-0.5 bg-blue-100 text-blue-700 rounded">OC</span>}</td>
+            <td className="px-3 py-2 font-medium">{r.razon_social || r.concepto || '-'}{r.prov_codigo && <span className="ml-1 text-xs text-slate-400">({r.prov_codigo})</span>} {r.con_oc && <span className="ml-1 text-xs px-1.5 py-0.5 bg-blue-100 text-blue-700 rounded">OC</span>}</td>
             <td className="px-3 py-2 text-slate-600 whitespace-nowrap">{r.tipo_comprobante ? r.tipo_comprobante + ' ' : ''}{r.nro_comprobante || '-'}</td>
             <td className="px-3 py-2 text-right font-mono whitespace-nowrap">{money(r.total, r.moneda)}</td>
             {showState && <td className="px-3 py-2 text-xs text-center"><StateBadge state={r.state} /></td>}

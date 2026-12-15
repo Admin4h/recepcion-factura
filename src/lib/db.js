@@ -6,7 +6,7 @@ export function useInvoices(filter = {}) {
   const [loading, setLoading] = useState(true);
   const reload = useCallback(async () => {
     setLoading(true);
-    let q = supabase.from('invoices').select('*, uploader:uploader_id(nombre), buyer:buyer_id(nombre), cost_center:cost_center_id(codigo, nombre)').order('created_at', { ascending: false });
+    let q = supabase.from('v_invoices_proveedor').select('*, uploader:uploader_id(nombre), buyer:buyer_id(nombre), cost_center:cost_center_id(codigo, nombre)').order('created_at', { ascending: false });
     if (filter.state) q = q.eq('state', filter.state);
     if (filter.uploader_id) q = q.eq('uploader_id', filter.uploader_id);
     if (filter.buyer_id) q = q.eq('buyer_id', filter.buyer_id);

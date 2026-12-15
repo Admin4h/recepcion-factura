@@ -216,6 +216,7 @@ export function InvoiceForm({ invoice, siblings, costCenters, buyers, currentPro
               <Field label="Nro"><input disabled={!canEditFields} value={form.nro_comprobante || ''} onChange={e => set('nro_comprobante', e.target.value)} className={inp} /></Field>
               <div className="col-span-2"><Field label="Razón social"><input disabled={!canEditFields} value={form.razon_social || ''} onChange={e => set('razon_social', e.target.value)} className={inp} /></Field></div>
               <Field label="CUIT"><input disabled={!canEditFields} value={form.cuit || ''} onChange={e => set('cuit', e.target.value)} className={inp} /></Field>
+              {form.prov_codigo && <Field label="Cód. Tango"><input disabled value={form.prov_codigo} className={inp + ' bg-slate-50'} /></Field>}
               <Field label="Fecha"><input disabled={!canEditFields} type="date" value={form.fecha_emision || ''} onChange={e => set('fecha_emision', e.target.value || null)} className={inp} /></Field>
               <Field label="Subtotal"><input disabled={!canEditFields} type="number" step="0.01" value={form.subtotal_gravado || ''} onChange={e => set('subtotal_gravado', e.target.value || null)} className={inp} /></Field>
               <Field label="No gravado"><input disabled={!canEditFields} type="number" step="0.01" value={form.no_gravado || ''} onChange={e => set('no_gravado', e.target.value || null)} className={inp} /></Field>
