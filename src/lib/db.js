@@ -6,7 +6,7 @@ export function useInvoices(filter = {}) {
   const [loading, setLoading] = useState(true);
   const reload = useCallback(async () => {
     setLoading(true);
-    let q = supabase.from('invoices').select('*, uploader:uploader_id(nombre), buyer:buyer_id(nombre), cost_center:cost_center_id(codigo, nombre)').order('created_at', { ascending: false });
+    let q = supabase.from('v_invoices_proveedor').select('*, uploader:uploader_id(nombre), buyer:buyer_id(nombre), cost_center:cost_center_id(codigo, nombre)').order('created_at', { ascending: false });
     if (filter.state) q = q.eq('state', filter.state);
     if (filter.uploader_id) q = q.eq('uploader_id', filter.uploader_id);
     if (filter.buyer_id) q = q.eq('buyer_id', filter.buyer_id);
@@ -26,6 +26,64 @@ export function useCostCenters() {
   }, []);
   useEffect(() => { reload(); }, [reload]);
   return { rows, reload };
+}
+
+export function useOrdenesCompra(proveedorCod) {
+  const [rows, setRows] = useState([]);
+  const [loading, setLoading] = useState(true);
+  const reload = useCallback(async () => {
+    setLoading(true);
+    let q = supabase.from('ordenes_compra').select('*').order('oc_numero', { ascending: false });
+    if (proveedorCod) q = q.eq('proveedor_cod', proveedorCod);
+    const { data } = await q;
+    setRows(data || []);
+    setLoading(false);
+  }, [proveedorCod]);
+  useEffect(() => { reload(); }, [reload]);
+  return { rows, loading, reload };
+}
+
+export async function buscarOCporProveedor(proveedorCod) {
+  const { data } = await supabase.from('ordenes_compra').select('*').eq('proveedor_cod', proveedorCod).order('oc_numero');
+  return data || [];
+}
+
+export function useIncidentes(estado) {
+  const [rows, setRows] = useState([]);
+  const [loading, setLoading] = useState(true);
+  const reload = useCallback(async () => {
+    setLoading(true);
+    let q = supabase.from('facturas_sin_oc').select('*').order('creado_en', { ascending: false });
+    if (estado) q = q.eq('estado', estado);
+    const { data } = await q;
+    setRows(data || []);
+    setLoading(false);
+  }, [estado]);
+  useEffect(() => { reload(); }, [reload]);
+  return { rows, loading, reload };
+}
+
+export async function crearIncidente({ invoice_id, proveedor_cod, proveedor, nro_factura, fecha_factura, monto, moneda, comprador, creado_por }) {
+  const historial = [{ autor: creado_por, fecha: new Date().toISOString(), texto: comprador ? `Cargó la factura sin OC y la asignó a ${comprador}.` : 'Cargó la factura sin OC (sin asignar: para que la tome Compras).', estado_nuevo: comprador ? 'Asignada' : 'Sin asignar' }];
+  const { data, error } = await supabase.from('facturas_sin_oc').insert({ invoice_id, proveedor_cod, proveedor, nro_factura, fecha_factura, monto, moneda: moneda || 'ARS', comprador, estado: comprador ? 'Asignada' : 'Sin asignar', historial, creado_por, creado_en: new Date().toISOString() }).select().single();
+  if (error) throw error;
+  return data;
+}
+
+export async function actualizarIncidente(id, { estado, comprador, oc_numero, texto, autor }) {
+  const { data: current } = await supabase.from('facturas_sin_oc').select('historial').eq('id', id).single();
+  const historial = [...(current?.historial || [])];
+  const entry = { autor, fecha: new Date().toISOString() };
+  if (texto) entry.texto = texto;
+  if (estado) entry.estado_nuevo = estado;
+  if (oc_numero) entry.texto = (entry.texto || '') + ` OC ${oc_numero}`;
+  historial.push(entry);
+  const updates = { historial, actualizado_en: new Date().toISOString() };
+  if (estado) updates.estado = estado;
+  if (comprador !== undefined) updates.comprador = comprador;
+  if (oc_numero) { updates.oc_numero = oc_numero; updates.oc_informada_por = autor; updates.oc_informada_en = new Date().toISOString(); }
+  const { error } = await supabase.from('facturas_sin_oc').update(updates).eq('id', id);
+  if (error) throw error;
 }
 
 export function useProfiles() {
