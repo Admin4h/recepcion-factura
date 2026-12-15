@@ -1,7 +1,7 @@
 import { useState, useMemo, useEffect, useCallback, useRef } from 'react';
 import { supabase } from './supabaseClient';
 import { useSession, useProfile } from './lib/auth';
-import { useInvoices, useCostCenters, useProfiles, useOrdenesCompra, buscarOCporProveedor, uploadInvoicePhoto, fileToBase64, runOCR, logEvent, adminCreateUser, adminResetPassword, adminDeleteUser , adminTangoImport, useCashFlowRows, useImportBatches, useClients, usePedidosAbiertos, useExcepciones, resolverExcepcion, actualizarVigenciaPedido } from './lib/db';
+import { useInvoices, useCostCenters, useProfiles, useOrdenesCompra, buscarOCporProveedor, useIncidentes, crearIncidente, actualizarIncidente, uploadInvoicePhoto, fileToBase64, runOCR, logEvent, adminCreateUser, adminResetPassword, adminDeleteUser , adminTangoImport, useCashFlowRows, useImportBatches, useClients, usePedidosAbiertos, useExcepciones, resolverExcepcion, actualizarVigenciaPedido } from './lib/db';
 import { Login } from './components/Login';
 import { InvoiceForm, money } from './components/InvoiceForm';
 import BancoMacroSheet from './components/BancoMacroSheet';
@@ -130,17 +130,18 @@ function AdminPane({ profile, roles }) {
   const [sub, setSub] = useState('tablero');
   const { rows: allInvoices } = useInvoices();
   const [pendConcepts, setPendConcepts] = useState(0);
+  const [incidentesCount, setIncidentesCount] = useState(0);
   useEffect(() => {
     supabase.from('learning_inbox').select('id', { count: 'exact', head: true }).eq('status', 'new').then(({ count }) => setPendConcepts(count || 0));
+    supabase.from('facturas_sin_oc').select('id', { count: 'exact', head: true }).neq('estado', 'Cerrada').then(({ count }) => setIncidentesCount(count || 0));
   }, [sub]);
   const buzonCount = allInvoices.filter(i => i.state === 'en_buzon').length;
   const conAdminCount = allInvoices.filter(i => i.state === 'con_admin').length;
-  const sinOcCount = allInvoices.filter(i => i.state === 'con_comprador' && !i.con_oc).length;
   const NAV = [
     { id: 'tablero', label: 'Tablero', icon: '📊' },
     { id: 'facturas', label: 'Buzón de ingreso', icon: '📥', badge: buzonCount || null },
     { id: 'verificar-oc', label: 'Verificar OC ref.', icon: '👁', badge: conAdminCount || null },
-    { id: 'incidentes', label: 'Incidentes', icon: '📋', badge: sinOcCount || null },
+    { id: 'incidentes', label: 'Incidentes', icon: '📋', badge: incidentesCount || null },
     { id: 'pagos', label: 'Pagos', icon: '💳', soon: true },
     { id: 'cargar-tc', label: 'Cargar sist. TC/Ef', icon: '🗄', soon: true },
     { id: 'cargar-resto', label: 'Cargar sist. Resto', icon: '🗄', soon: true },
@@ -345,7 +346,14 @@ function VerificarOC({ profile, roles }) {
                 </div>
               )}
               {oc && !oc.found && (
-                <div className="bg-amber-50 border border-amber-200 rounded-lg p-3 text-sm text-amber-800">No se encontraron órdenes de compra para este proveedor ({selected.prov_codigo || 'sin código'}). Esta factura irá a Incidentes.</div>
+                <div className="space-y-3">
+                  <div className="bg-amber-50 border border-amber-200 rounded-lg p-3 text-sm text-amber-800">No se encontraron órdenes de compra para este proveedor ({selected.prov_codigo || 'sin código'}).</div>
+                  <button onClick={async () => {
+                    await crearIncidente({ invoice_id: selected.id, proveedor_cod: selected.prov_codigo, proveedor: selected.razon_social || selected.concepto, nro_factura: (selected.tipo_comprobante || '') + ' ' + (selected.nro_comprobante || ''), fecha_factura: selected.fecha_emision, monto: selected.total, moneda: selected.moneda, creado_por: profile.nombre });
+                    await logEvent(selected.id, profile.id, 'incidente', 'Sin OC - derivado a Incidentes');
+                    reload(); setSelected(null);
+                  }} className="px-4 py-2 rounded-lg bg-amber-600 text-white text-sm hover:bg-amber-700">Enviar a Incidentes</button>
+                </div>
               )}
               {!oc && <div className="text-sm text-slate-500">Haga clic en "Verificar" en la tabla para buscar OC de este proveedor.</div>}
             </div>
@@ -357,17 +365,127 @@ function VerificarOC({ profile, roles }) {
 }
 
 function IncidentesOC({ profile, roles }) {
-  const { rows: costCenters } = useCostCenters();
   const { rows: allProfiles } = useProfiles();
-  const { rows: allInvoices, reload } = useInvoices();
+  const { rows: incidentes, loading, reload } = useIncidentes();
   const buyersList = allProfiles.filter(b => (b.user_roles || []).some(r => r.role === 'comprador' || r.role === 'administracion'));
   const [selected, setSelected] = useState(null);
-  const sinOc = allInvoices.filter(i => (i.state === 'con_comprador' || i.state === 'con_admin') && !i.con_oc);
+  const [filter, setFilter] = useState('abiertos');
+  const filtered = filter === 'abiertos' ? incidentes.filter(i => i.estado !== 'Cerrada') : filter === 'todos' ? incidentes : incidentes.filter(i => i.estado === filter);
+  const [comentario, setComentario] = useState('');
+  const [asignarA, setAsignarA] = useState('');
+  const [ocNum, setOcNum] = useState('');
+
+  const handleAsignar = async () => {
+    if (!selected || !asignarA) return;
+    const buyer = buyersList.find(b => b.id === asignarA);
+    await actualizarIncidente(selected.id, { estado: 'Asignada', comprador: buyer?.nombre || asignarA, texto: `La asignó a ${buyer?.nombre || asignarA}.`, autor: profile.nombre });
+    setAsignarA('');
+    reload();
+    setSelected(prev => prev ? { ...prev, estado: 'Asignada', comprador: buyer?.nombre } : null);
+  };
+
+  const handleComentario = async () => {
+    if (!selected || !comentario.trim()) return;
+    await actualizarIncidente(selected.id, { texto: comentario.trim(), autor: profile.nombre });
+    setComentario('');
+    reload();
+  };
+
+  const handleInformarOC = async () => {
+    if (!selected || !ocNum.trim()) return;
+    await actualizarIncidente(selected.id, { oc_numero: ocNum.trim(), texto: `Informó OC`, autor: profile.nombre });
+    setOcNum('');
+    reload();
+  };
+
+  const handleCerrar = async () => {
+    if (!selected) return;
+    await actualizarIncidente(selected.id, { estado: 'Cerrada', texto: 'Cerró la factura.', autor: profile.nombre });
+    reload();
+    setSelected(null);
+  };
+
   return (
     <div className="space-y-4">
-      {sinOc.length === 0 && <div className="text-sm text-slate-500 bg-white rounded-xl border p-6 text-center">No hay incidentes pendientes.</div>}
-      <InvoiceList rows={sinOc} onOpen={setSelected} showState />
-      {selected && <InvoiceForm invoice={selected} siblings={sinOc} costCenters={costCenters} buyers={buyersList} currentProfile={profile} roles={roles} viewAs="admin" onSave={reload} onClose={() => setSelected(null)} onNavigate={setSelected} />}
+      <div className="flex gap-2 flex-wrap">
+        {[['abiertos','Abiertos'],['Sin asignar','Sin asignar'],['Asignada','Asignadas'],['Cerrada','Cerradas'],['todos','Todos']].map(([k,l]) => (
+          <button key={k} onClick={() => setFilter(k)} className={`px-2 py-1 rounded text-xs ${filter === k ? 'bg-slate-800 text-white' : 'bg-white border'}`}>{l}</button>
+        ))}
+      </div>
+      {loading && <div className="text-sm text-slate-500">Cargando...</div>}
+      {!loading && filtered.length === 0 && <div className="text-sm text-slate-500 bg-white rounded-xl border p-6 text-center">No hay incidentes en esta vista.</div>}
+      {!loading && filtered.length > 0 && (
+        <div className="bg-white rounded-xl border overflow-hidden">
+          <table className="w-full text-sm">
+            <thead className="bg-slate-50 text-xs text-slate-500"><tr><th className="px-3 py-2 text-left">Fecha</th><th className="px-3 py-2 text-left">Proveedor</th><th className="px-3 py-2 text-left">Factura</th><th className="px-3 py-2 text-right">Monto</th><th className="px-3 py-2">Asignado a</th><th className="px-3 py-2">Estado</th><th className="px-3 py-2"></th></tr></thead>
+            <tbody>{filtered.map(r => (
+              <tr key={r.id} className="border-t hover:bg-slate-50 cursor-pointer" onClick={() => setSelected(r)}>
+                <td className="px-3 py-2 text-slate-600 whitespace-nowrap">{r.fecha_factura || '-'}</td>
+                <td className="px-3 py-2 font-medium">{r.proveedor || '-'}{r.proveedor_cod && <span className="ml-1 text-xs text-slate-400">({r.proveedor_cod})</span>}</td>
+                <td className="px-3 py-2 text-slate-600">{r.nro_factura || '-'}</td>
+                <td className="px-3 py-2 text-right font-mono whitespace-nowrap">{money(r.monto, r.moneda)}</td>
+                <td className="px-3 py-2 text-center text-xs">{r.comprador || <span className="text-slate-400">-</span>}</td>
+                <td className="px-3 py-2 text-center"><span className={`text-xs px-1.5 py-0.5 rounded ${r.estado === 'Cerrada' ? 'bg-green-100 text-green-700' : r.estado === 'Asignada' ? 'bg-blue-100 text-blue-700' : 'bg-amber-100 text-amber-700'}`}>{r.estado}</span></td>
+                <td className="px-3 py-2 text-right"><span className="text-indigo-600 hover:underline text-xs">Abrir</span></td>
+              </tr>
+            ))}</tbody>
+          </table>
+        </div>
+      )}
+      {selected && (
+        <div className="fixed inset-0 z-50 bg-black/40 flex items-start justify-center pt-10 px-4 overflow-auto" onClick={() => setSelected(null)}>
+          <div className="bg-white rounded-xl shadow-xl max-w-2xl w-full p-6 space-y-4" onClick={e => e.stopPropagation()}>
+            <div className="flex justify-between items-start">
+              <div>
+                <h3 className="font-bold text-lg">{selected.proveedor}</h3>
+                <div className="text-sm text-slate-500">{selected.nro_factura} - {money(selected.monto, selected.moneda)}{selected.proveedor_cod && ` - Cód: ${selected.proveedor_cod}`}</div>
+              </div>
+              <button onClick={() => setSelected(null)} className="text-slate-400 hover:text-slate-700 text-xl">&times;</button>
+            </div>
+            <div className="flex gap-2 items-center text-sm">
+              <span className={`px-2 py-0.5 rounded text-xs font-medium ${selected.estado === 'Cerrada' ? 'bg-green-100 text-green-700' : selected.estado === 'Asignada' ? 'bg-blue-100 text-blue-700' : 'bg-amber-100 text-amber-700'}`}>{selected.estado}</span>
+              {selected.comprador && <span className="text-slate-600">Asignado a: {selected.comprador}</span>}
+              {selected.oc_numero && <span className="text-indigo-600 font-medium">OC: {selected.oc_numero}</span>}
+            </div>
+            <div className="border rounded-lg max-h-60 overflow-auto">
+              <div className="p-3 space-y-2">
+                {(selected.historial || []).map((h, i) => (
+                  <div key={i} className="text-sm">
+                    <div className="flex gap-2 items-baseline">
+                      <span className="font-medium text-slate-700">{h.autor}</span>
+                      <span className="text-xs text-slate-400">{new Date(h.fecha).toLocaleString('es-AR', { day: '2-digit', month: '2-digit', year: '2-digit', hour: '2-digit', minute: '2-digit' })}</span>
+                      {h.estado_nuevo && <span className={`text-[10px] px-1.5 py-0.5 rounded ${h.estado_nuevo === 'Cerrada' ? 'bg-green-100 text-green-700' : h.estado_nuevo === 'Asignada' ? 'bg-blue-100 text-blue-700' : 'bg-slate-100 text-slate-600'}`}>{h.estado_nuevo}</span>}
+                    </div>
+                    {h.texto && <div className="text-slate-600 mt-0.5">{h.texto}</div>}
+                  </div>
+                ))}
+                {(!selected.historial || selected.historial.length === 0) && <div className="text-xs text-slate-400">Sin historial</div>}
+              </div>
+            </div>
+            {selected.estado !== 'Cerrada' && (
+              <div className="space-y-3 border-t pt-3">
+                <div className="flex gap-2">
+                  <input value={comentario} onChange={e => setComentario(e.target.value)} placeholder="Agregar comentario..." className="flex-1 border rounded-lg px-3 py-1.5 text-sm" onKeyDown={e => e.key === 'Enter' && handleComentario()} />
+                  <button onClick={handleComentario} disabled={!comentario.trim()} className="px-3 py-1.5 rounded-lg bg-slate-100 text-sm hover:bg-slate-200 disabled:opacity-50">Enviar</button>
+                </div>
+                <div className="flex gap-2 items-center">
+                  <select value={asignarA} onChange={e => setAsignarA(e.target.value)} className="border rounded-lg px-3 py-1.5 text-sm flex-1">
+                    <option value="">Asignar a...</option>
+                    {buyersList.map(b => <option key={b.id} value={b.id}>{b.nombre}</option>)}
+                  </select>
+                  <button onClick={handleAsignar} disabled={!asignarA} className="px-3 py-1.5 rounded-lg bg-blue-50 text-blue-700 text-sm hover:bg-blue-100 disabled:opacity-50">Asignar</button>
+                </div>
+                <div className="flex gap-2 items-center">
+                  <input value={ocNum} onChange={e => setOcNum(e.target.value)} placeholder="Nro OC..." className="border rounded-lg px-3 py-1.5 text-sm w-32" />
+                  <button onClick={handleInformarOC} disabled={!ocNum.trim()} className="px-3 py-1.5 rounded-lg bg-indigo-50 text-indigo-700 text-sm hover:bg-indigo-100 disabled:opacity-50">Informar OC</button>
+                  <div className="flex-1" />
+                  <button onClick={handleCerrar} className="px-3 py-1.5 rounded-lg bg-green-600 text-white text-sm hover:bg-green-700">Cerrar incidente</button>
+                </div>
+              </div>
+            )}
+          </div>
+        </div>
+      )}
     </div>
   );
 }

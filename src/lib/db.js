@@ -48,6 +48,44 @@ export async function buscarOCporProveedor(proveedorCod) {
   return data || [];
 }
 
+export function useIncidentes(estado) {
+  const [rows, setRows] = useState([]);
+  const [loading, setLoading] = useState(true);
+  const reload = useCallback(async () => {
+    setLoading(true);
+    let q = supabase.from('facturas_sin_oc').select('*').order('creado_en', { ascending: false });
+    if (estado) q = q.eq('estado', estado);
+    const { data } = await q;
+    setRows(data || []);
+    setLoading(false);
+  }, [estado]);
+  useEffect(() => { reload(); }, [reload]);
+  return { rows, loading, reload };
+}
+
+export async function crearIncidente({ invoice_id, proveedor_cod, proveedor, nro_factura, fecha_factura, monto, moneda, comprador, creado_por }) {
+  const historial = [{ autor: creado_por, fecha: new Date().toISOString(), texto: comprador ? `Cargó la factura sin OC y la asignó a ${comprador}.` : 'Cargó la factura sin OC (sin asignar: para que la tome Compras).', estado_nuevo: comprador ? 'Asignada' : 'Sin asignar' }];
+  const { data, error } = await supabase.from('facturas_sin_oc').insert({ invoice_id, proveedor_cod, proveedor, nro_factura, fecha_factura, monto, moneda: moneda || 'ARS', comprador, estado: comprador ? 'Asignada' : 'Sin asignar', historial, creado_por, creado_en: new Date().toISOString() }).select().single();
+  if (error) throw error;
+  return data;
+}
+
+export async function actualizarIncidente(id, { estado, comprador, oc_numero, texto, autor }) {
+  const { data: current } = await supabase.from('facturas_sin_oc').select('historial').eq('id', id).single();
+  const historial = [...(current?.historial || [])];
+  const entry = { autor, fecha: new Date().toISOString() };
+  if (texto) entry.texto = texto;
+  if (estado) entry.estado_nuevo = estado;
+  if (oc_numero) entry.texto = (entry.texto || '') + ` OC ${oc_numero}`;
+  historial.push(entry);
+  const updates = { historial, actualizado_en: new Date().toISOString() };
+  if (estado) updates.estado = estado;
+  if (comprador !== undefined) updates.comprador = comprador;
+  if (oc_numero) { updates.oc_numero = oc_numero; updates.oc_informada_por = autor; updates.oc_informada_en = new Date().toISOString(); }
+  const { error } = await supabase.from('facturas_sin_oc').update(updates).eq('id', id);
+  if (error) throw error;
+}
+
 export function useProfiles() {
   const [rows, setRows] = useState([]);
   const reload = useCallback(async () => {
