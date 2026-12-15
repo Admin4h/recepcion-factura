@@ -141,7 +141,7 @@ function AdminPane({ profile, roles }) {
     { id: 'tablero', label: 'Tablero', icon: '📊' },
     { id: 'facturas', label: 'Buzón de ingreso', icon: '📥', badge: buzonCount || null },
     { id: 'verificar-oc', label: 'Verificar OC ref.', icon: '👁', badge: conAdminCount || null },
-    { id: 'incidentes', label: 'Incidentes', icon: '📋', badge: incidentesCount || null },
+    { id: 'incidentes', label: 'Facturas sin OC', icon: '📋', badge: incidentesCount || null },
     { id: 'pagos', label: 'Pagos', icon: '💳', soon: true },
     { id: 'cargar-tc', label: 'Cargar sist. TC/Ef', icon: '🗄', soon: true },
     { id: 'cargar-resto', label: 'Cargar sist. Resto', icon: '🗄', soon: true },
