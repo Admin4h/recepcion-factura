@@ -28,6 +28,24 @@ export function useCostCenters() {
   return { rows, reload };
 }
 
+export function useTarjetas() {
+  const [rows, setRows] = useState([]);
+  const reload = useCallback(async () => {
+    const { data } = await supabase.from('tarjetas').select('*, titular:titular_id(id, nombre)').order('alias');
+    setRows(data || []);
+  }, []);
+  useEffect(() => { reload(); }, [reload]);
+  return { rows, reload };
+}
+
+export async function asignarTarjetas(userId, tarjetaAliases) {
+  await supabase.from('tarjetas').delete().eq('titular_id', userId);
+  if (tarjetaAliases.length > 0) {
+    const inserts = tarjetaAliases.map(alias => ({ alias, titular_id: userId }));
+    await supabase.from('tarjetas').insert(inserts);
+  }
+}
+
 export function useOrdenesCompra(proveedorCod) {
   const [rows, setRows] = useState([]);
   const [loading, setLoading] = useState(true);

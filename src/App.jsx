@@ -1,7 +1,7 @@
 import { useState, useMemo, useEffect, useCallback, useRef } from 'react';
 import { supabase } from './supabaseClient';
 import { useSession, useProfile } from './lib/auth';
-import { useInvoices, useCostCenters, useProfiles, useOrdenesCompra, buscarOCporProveedor, useIncidentes, crearIncidente, actualizarIncidente, uploadInvoicePhoto, fileToBase64, runOCR, logEvent, adminCreateUser, adminResetPassword, adminDeleteUser , adminTangoImport, useCashFlowRows, useImportBatches, useClients, usePedidosAbiertos, useExcepciones, resolverExcepcion, actualizarVigenciaPedido } from './lib/db';
+import { useInvoices, useCostCenters, useProfiles, useTarjetas, asignarTarjetas, useOrdenesCompra, buscarOCporProveedor, useIncidentes, crearIncidente, actualizarIncidente, uploadInvoicePhoto, fileToBase64, runOCR, logEvent, adminCreateUser, adminResetPassword, adminDeleteUser , adminTangoImport, useCashFlowRows, useImportBatches, useClients, usePedidosAbiertos, useExcepciones, resolverExcepcion, actualizarVigenciaPedido } from './lib/db';
 import { Login } from './components/Login';
 import { InvoiceForm, money } from './components/InvoiceForm';
 import BancoMacroSheet from './components/BancoMacroSheet';
@@ -48,6 +48,8 @@ function MainApp({ profile, roles }) {
 function CargadorPane({ profile, roles }) {
   const { rows: costCenters } = useCostCenters();
   const { rows: allProfiles } = useProfiles();
+  const { rows: allTarjetas } = useTarjetas();
+  const misTarjetas = useMemo(() => allTarjetas.filter(t => t.titular_id === profile.id).map(t => t.alias), [allTarjetas, profile.id]);
   const { rows: myInvoices, reload } = useInvoices({ uploader_id: profile.id });
   const { rows: buyers } = useProfiles();
   const buyersList = buyers.filter(b => (b.user_roles || []).some(r => r.role === 'comprador' || r.role === 'administracion'));
@@ -572,12 +574,20 @@ function AdminConceptos() {
 
 function AdminUsuarios() {
   const { rows: users, reload } = useProfiles();
+  const { rows: allTarjetas, reload: reloadTarjetas } = useTarjetas();
+  const tarjetasDeUsuario = (userId) => allTarjetas.filter(t => t.titular_id === userId).map(t => t.alias);
+  const toggleTarjeta = async (userId, alias, tiene) => {
+    const actuales = tarjetasDeUsuario(userId);
+    const nuevas = tiene ? actuales.filter(a => a !== alias) : [...actuales, alias];
+    await asignarTarjetas(userId, nuevas);
+    reloadTarjetas();
+  };
   const ALL_ROLES = ['cargador', 'comprador', 'facturacion', 'cobranzas', 'administracion'];
   const [newNombre, setNewNombre] = useState('');
   const [newEmail, setNewEmail] = useState('');
   const [newPass, setNewPass] = useState('');
   const [newRoles, setNewRoles] = useState(['cargador']);
-  const [newTarjeta, setNewTarjeta] = useState('');
+  const [newTarjetas, setNewTarjetas] = useState([]);
   const [busy, setBusy] = useState(false);
   const [msg, setMsg] = useState('');
 
@@ -595,9 +605,10 @@ function AdminUsuarios() {
     if (newPass.length < 8) { setMsg('La contrasenia debe tener al menos 8 caracteres.'); return; }
     setBusy(true); setMsg('');
     try {
-      await adminCreateUser({ email: newEmail.trim(), password: newPass, nombre: newNombre.trim(), roles: newRoles, tarjeta: newTarjeta || null });
+      const result = await adminCreateUser({ email: newEmail.trim(), password: newPass, nombre: newNombre.trim(), roles: newRoles });
+      if (newTarjetas.length > 0 && result?.user_id) await asignarTarjetas(result.user_id, newTarjetas);
       setMsg(`Usuario ${newEmail} creado. Anota la contrasenia: ${newPass}`);
-      setNewNombre(''); setNewEmail(''); setNewPass(''); setNewRoles(['cargador']); setNewTarjeta('');
+      setNewNombre(''); setNewEmail(''); setNewPass(''); setNewRoles(['cargador']); setNewTarjetas([]);
       reload();
     } catch (err) { setMsg('Error: ' + err.message); }
     finally { setBusy(false); }
@@ -628,11 +639,8 @@ function AdminUsuarios() {
           <div><label className="text-xs text-slate-500 block mb-1">Contrasenia inicial</label><input type="text" value={newPass} onChange={e => setNewPass(e.target.value)} required minLength={8} className="w-full border rounded px-2 py-1 font-mono" placeholder="minimo 8 caracteres" /></div>
         </div>
         <div className="flex items-center gap-4 flex-wrap">
-          <span className="text-xs text-slate-500">Tarjeta asignada:</span>
-          <select value={newTarjeta} onChange={e => setNewTarjeta(e.target.value)} className="border rounded px-2 py-1 text-sm">
-            <option value="">Sin tarjeta</option>
-            {TARJETAS.map(t => <option key={t} value={t}>{t}</option>)}
-          </select>
+          <span className="text-xs text-slate-500">Tarjetas:</span>
+          {TARJETAS.map(t => <label key={t} className="text-sm flex items-center gap-1"><input type="checkbox" checked={newTarjetas.includes(t)} onChange={() => setNewTarjetas(ts => ts.includes(t) ? ts.filter(x => x !== t) : [...ts, t])} /> {t}</label>)}
         </div>
         <div className="flex items-center gap-4 flex-wrap">
           <span className="text-xs text-slate-500">Roles iniciales:</span>
@@ -644,16 +652,17 @@ function AdminUsuarios() {
 
       <div className="bg-white rounded-xl border overflow-hidden">
         <table className="w-full text-sm">
-          <thead className="bg-slate-50"><tr><th className="text-left px-4 py-2">Nombre</th><th className="text-left px-4 py-2">Email</th><th className="px-2 py-2">Tarjeta</th>{ALL_ROLES.map(r => <th key={r} className="px-2 py-2 capitalize text-xs">{r === 'administracion' ? 'Admin' : r}</th>)}<th className="px-2 py-2">Acciones</th></tr></thead>
+          <thead className="bg-slate-50"><tr><th className="text-left px-4 py-2">Nombre</th><th className="text-left px-4 py-2">Email</th><th className="px-2 py-2">Tarjetas</th>{ALL_ROLES.map(r => <th key={r} className="px-2 py-2 capitalize text-xs">{r === 'administracion' ? 'Admin' : r}</th>)}<th className="px-2 py-2">Acciones</th></tr></thead>
           <tbody>{users.map(u => { const rs = (u.user_roles || []).map(r => r.role); return (
             <tr key={u.id} className="border-t">
               <td className="px-4 py-2">{u.nombre}</td>
               <td className="px-4 py-2 text-slate-500">{u.email}</td>
               <td className="px-2 py-2">
-                <select value={u.tarjeta || ''} onChange={async e => { await supabase.from('profiles').update({ tarjeta: e.target.value || null }).eq('id', u.id); reload(); }} className="border rounded px-1 py-0.5 text-xs">
-                  <option value="">-</option>
-                  {TARJETAS.map(t => <option key={t} value={t}>{t}</option>)}
-                </select>
+                <div className="flex flex-wrap gap-1">{TARJETAS.map(t => { const tiene = tarjetasDeUsuario(u.id).includes(t); return (
+                  <label key={t} className={`text-[10px] px-1.5 py-0.5 rounded cursor-pointer ${tiene ? 'bg-indigo-100 text-indigo-700' : 'bg-slate-100 text-slate-400'}`}>
+                    <input type="checkbox" checked={tiene} onChange={() => toggleTarjeta(u.id, t, tiene)} className="hidden" />{t.replace('Visa ', 'V.')}
+                  </label>);
+                })}</div>
               </td>
               {ALL_ROLES.map(role => <td key={role} className="px-2 py-2 text-center"><input type="checkbox" checked={rs.includes(role)} onChange={() => toggleRole(u.id, role, rs.includes(role))} /></td>)}
               <td className="px-2 py-2 whitespace-nowrap">
@@ -711,7 +720,7 @@ function StateBadge({ state }) {
   return <span className={`px-2 py-0.5 rounded whitespace-nowrap ${c[state] || 'bg-slate-100'}`}>{state}</span>;
 }
 
-const TARJETAS = ['Visa Macro', 'Visa Santander', 'Visa Galicia', 'Amex'];
+const TARJETAS = ['Visa Macro', 'Visa Santander', 'Visa Galicia', 'Visa Provincia', 'Amex'];
 
 function PhotoPicker({ file, onChange }) {
   const camRef = useRef(null);
@@ -783,13 +792,13 @@ function UploadForm({ profile, roles, costCenters, allProfiles = [], onDone }) {
   const [ocNumero, setOcNumero] = useState('');
   const [status, setStatus] = useState('');
   const [busy, setBusy] = useState(false);
-  const [tarjeta, setTarjeta] = useState(profile.tarjeta || '');
+  const [tarjeta, setTarjeta] = useState('');
   const [titularId, setTitularId] = useState(profile.id);
   const [actAsId, setActAsId] = useState(profile.id);
+  const tarjetasDelActual = useMemo(() => allTarjetas.filter(t => t.titular_id === actAsId).map(t => t.alias), [allTarjetas, actAsId]);
   useEffect(() => {
     if (!isAdmin) return;
-    const acting = (allProfiles || []).find(p => p.id === actAsId);
-    setTarjeta(acting?.tarjeta || '');
+    setTarjeta('');
     setTitularId(actAsId);
   }, [actAsId, isAdmin]);
   const enNombreDe = isAdmin && actAsId !== profile.id;
@@ -980,12 +989,14 @@ function UploadForm({ profile, roles, costCenters, allProfiles = [], onDone }) {
       <div><label className="block text-sm font-medium mb-1">Forma de pago <span className="text-rose-500">*</span></label><div className="flex gap-2">{[['efectivo','Efectivo'],['tarjeta','Tarjeta'],['transferencia','Transf. u otro']].map(([fp,label]) => <button type="button" key={fp} onClick={() => setFormaPago(fp)} className={`flex-1 px-3 py-2 rounded text-sm border ${formaPago === fp ? 'bg-slate-900 text-white border-slate-900' : 'bg-white border-slate-200'}`}>{label}</button>)}</div></div>
       {formaPago === 'tarjeta' && (
         <div className="rounded-lg border border-amber-300 bg-amber-50 p-3 space-y-3">
-          {isAdmin && <div className="text-xs text-slate-700">⚙️ Cargando como admin - puede elegir la tarjeta y el titular libremente.</div>}
+          {isAdmin && <div className="text-xs text-slate-700">Cargando como admin - puede elegir la tarjeta y el titular libremente.</div>}
           <div>
             <label className="block text-sm font-medium mb-1">Tarjeta <span className="text-rose-500">*</span></label>
-            {(!isAdmin && profile.tarjeta)
-              ? <div className="px-3 py-2 bg-white rounded border text-sm">{profile.tarjeta} <span className="text-xs text-slate-500">(tu tarjeta asignada)</span></div>
-              : <div className="grid grid-cols-2 gap-2">{TARJETAS.map(t => <button type="button" key={t} onClick={() => setTarjeta(t)} className={`px-3 py-2 rounded text-sm border ${tarjeta === t ? 'bg-slate-900 text-white border-slate-900' : 'bg-white border-slate-200'}`}>{t}</button>)}</div>}
+            {isAdmin
+              ? <div className="grid grid-cols-2 gap-2">{TARJETAS.map(t => <button type="button" key={t} onClick={() => setTarjeta(t)} className={`px-3 py-2 rounded text-sm border ${tarjeta === t ? 'bg-slate-900 text-white border-slate-900' : 'bg-white border-slate-200'}`}>{t}</button>)}</div>
+              : misTarjetas.length > 0
+                ? <div className="grid grid-cols-2 gap-2">{misTarjetas.map(t => <button type="button" key={t} onClick={() => setTarjeta(t)} className={`px-3 py-2 rounded text-sm border ${tarjeta === t ? 'bg-slate-900 text-white border-slate-900' : 'bg-white border-slate-200'}`}>{t}</button>)}</div>
+                : <div className="px-3 py-2 bg-white rounded border text-sm text-slate-400">No tiene tarjetas asignadas. Consulte con un administrador.</div>}
           </div>
           <div>
             <label className="block text-sm font-medium mb-1">Titular de la tarjeta <span className="text-rose-500">*</span></label>
