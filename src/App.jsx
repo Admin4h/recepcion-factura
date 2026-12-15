@@ -48,8 +48,6 @@ function MainApp({ profile, roles }) {
 function CargadorPane({ profile, roles }) {
   const { rows: costCenters } = useCostCenters();
   const { rows: allProfiles } = useProfiles();
-  const { rows: allTarjetas } = useTarjetas();
-  const misTarjetas = useMemo(() => allTarjetas.filter(t => t.titular_id === profile.id).map(t => t.alias), [allTarjetas, profile.id]);
   const { rows: myInvoices, reload } = useInvoices({ uploader_id: profile.id });
   const { rows: buyers } = useProfiles();
   const buyersList = buyers.filter(b => (b.user_roles || []).some(r => r.role === 'comprador' || r.role === 'administracion'));
@@ -777,6 +775,8 @@ function PhotoPicker({ file, onChange }) {
 
 function UploadForm({ profile, roles, costCenters, allProfiles = [], onDone }) {
   const isAdmin = (roles || []).includes('administracion');
+  const { rows: allTarjetas } = useTarjetas();
+  const misTarjetas = useMemo(() => allTarjetas.filter(t => t.titular_id === profile.id).map(t => t.alias), [allTarjetas, profile.id]);
   const cargadores = (allProfiles || []).filter(p => (p.user_roles || []).some(r => r.role === 'cargador'));
   const [file, setFile] = useState(null);
   const [bulkMode, setBulkMode] = useState(false);
