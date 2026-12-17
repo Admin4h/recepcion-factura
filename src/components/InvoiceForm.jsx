@@ -86,14 +86,17 @@ export function InvoiceForm({ invoice, siblings, costCenters, buyers, currentPro
   // Reintentar OCR sobre la foto ya subida (para facturas donde la corrida original fallo).
   const needsOcr = !form.razon_social && !form.cuit && !form.total && !form.nro_comprobante;
   const [retrying, setRetrying] = useState(false);
+  const [retryMsg, setRetryMsg] = useState('');
   async function retryOcr() {
     if (!invoice?.photo_path) { alert('No hay foto para reprocesar'); return; }
-    setRetrying(true);
+    setRetrying(true); setRetryMsg('');
     try {
-      const { data: signed } = await supabase.storage.from('invoice-photos').createSignedUrl(invoice.photo_path, 600);
-      if (!signed?.signedUrl) throw new Error('No pude obtener la foto');
+      const { data: signed, error: signErr } = await supabase.storage.from('invoice-photos').createSignedUrl(invoice.photo_path, 600);
+      if (signErr || !signed?.signedUrl) throw new Error('No se pudo obtener la foto: ' + (signErr?.message || 'URL no generada'));
       const resp = await fetch(signed.signedUrl);
+      if (!resp.ok) throw new Error('Error descargando foto: HTTP ' + resp.status);
       const blob = await resp.blob();
+      if (blob.size < 100) throw new Error('La foto descargada esta vacia o corrupta');
       const mimeType = blob.type || (/\.pdf$/i.test(invoice.photo_path) ? 'application/pdf' : 'image/jpeg');
       const b64 = await fileToBase64(new File([blob], 'x', { type: mimeType }));
       const d = await runOCR(b64, mimeType);
@@ -108,7 +111,6 @@ export function InvoiceForm({ invoice, siblings, costCenters, buyers, currentPro
         ocr_raw: d, ocr_at: new Date().toISOString(),
         updated_at: new Date().toISOString(),
       };
-      // Aplicar reglas aprendidas sobre conceptos no clasificados
       const conceptos = Array.isArray(d.conceptosNoClasificados) ? d.conceptosNoClasificados : [];
       let remaining = conceptos;
       if (conceptos.length) {
@@ -124,6 +126,11 @@ export function InvoiceForm({ invoice, siblings, costCenters, buyers, currentPro
           }
         }
       }
+      // Validar que el OCR leyo datos esenciales
+      const faltantes = [];
+      if (!patch.cuit && !patch.razon_social) faltantes.push('proveedor');
+      if (!patch.total) faltantes.push('total');
+      if (!patch.nro_comprobante) faltantes.push('nro comprobante');
       const { error } = await supabase.from('invoices').update(patch).eq('id', invoice.id);
       if (error) throw error;
       if (remaining.length) {
@@ -132,8 +139,14 @@ export function InvoiceForm({ invoice, siblings, costCenters, buyers, currentPro
         })));
       }
       setForm({ ...form, ...patch });
+      if (faltantes.length >= 2) {
+        setRetryMsg('OCR completo pero faltan datos: ' + faltantes.join(', ') + '. Puede completarlos a mano o borrar y subir una foto mejor.');
+      } else {
+        setRetryMsg('OCR actualizado correctamente.');
+        setTimeout(() => setRetryMsg(''), 3000);
+      }
       onSave && onSave();
-    } catch (err) { alert('OCR fallo: ' + err.message); }
+    } catch (err) { setRetryMsg('Error: ' + (err.message || err)); }
     finally { setRetrying(false); }
   }
 
@@ -206,6 +219,7 @@ export function InvoiceForm({ invoice, siblings, costCenters, buyers, currentPro
           </div>
         </div>
         {form.bounce_reason && <div className="mx-4 mt-2 px-3 py-1 bg-rose-50 text-rose-800 text-sm rounded-lg flex-shrink-0"><b>Motivo rechazo:</b> {form.bounce_reason}</div>}
+        {retryMsg && <div className={`mx-4 mt-2 px-3 py-1 text-sm rounded-lg flex-shrink-0 ${retryMsg.startsWith('Error') ? 'bg-rose-50 text-rose-800' : retryMsg.includes('faltan') ? 'bg-amber-50 text-amber-800' : 'bg-emerald-50 text-emerald-800'}`}>{retryMsg}</div>}
         <div className="flex-1 min-h-0 flex flex-col md:flex-row gap-4 p-4 overflow-hidden">
           <div className="flex-1 min-h-0 min-w-0 md:basis-3/5">
             <PhotoViewer url={photoUrl} />

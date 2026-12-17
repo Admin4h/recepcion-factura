@@ -792,6 +792,7 @@ function UploadForm({ profile, roles, costCenters, allProfiles = [], onDone }) {
   const [ocNumero, setOcNumero] = useState('');
   const [status, setStatus] = useState('');
   const [busy, setBusy] = useState(false);
+  const [ocrWarning, setOcrWarning] = useState('');
   const [tarjeta, setTarjeta] = useState('');
   const [titularId, setTitularId] = useState(profile.id);
   const [actAsId, setActAsId] = useState(profile.id);
@@ -811,8 +812,9 @@ function UploadForm({ profile, roles, costCenters, allProfiles = [], onDone }) {
       const photo_path = await uploadInvoicePhoto(f, profile.id);
       let ocrFields = {};
       let conceptosNoClasif = [];
+      let ocrError = null;
       if (shared.tipoCarga === 'factura') {
-        setStatusFn && setStatusFn('OCR...');
+        setStatusFn && setStatusFn('Leyendo factura...');
         try {
           const b64 = await fileToBase64(f);
           const d = await runOCR(b64, f.type || 'image/jpeg');
@@ -827,6 +829,14 @@ function UploadForm({ profile, roles, costCenters, allProfiles = [], onDone }) {
           };
           ocrFields.ocr_raw = d;
           ocrFields.ocr_at = new Date().toISOString();
+          // Validar que el OCR haya leido datos esenciales
+          const faltantes = [];
+          if (!ocrFields.cuit && !ocrFields.razon_social) faltantes.push('proveedor (CUIT o razon social)');
+          if (!ocrFields.total) faltantes.push('total');
+          if (!ocrFields.nro_comprobante) faltantes.push('numero de comprobante');
+          if (faltantes.length >= 2) {
+            ocrError = 'No se pudo leer la factura correctamente. Faltan: ' + faltantes.join(', ') + '.\n\nPor favor saque una nueva foto mas clara y vuelva a intentar.';
+          }
           conceptosNoClasif = Array.isArray(d.conceptosNoClasificados) ? d.conceptosNoClasificados : [];
           if (conceptosNoClasif.length) {
             const textosNorm = conceptosNoClasif.map(c => normConcepto(c.texto)).filter(Boolean);
@@ -842,7 +852,15 @@ function UploadForm({ profile, roles, costCenters, allProfiles = [], onDone }) {
             }
             conceptosNoClasif = remaining;
           }
-        } catch (err) { console.warn('OCR fail', err); }
+        } catch (err) {
+          ocrError = 'El sistema no pudo leer la factura: ' + (err.message || err) + '.\n\nPor favor vuelva a intentar. Si el problema persiste, pruebe con otra foto.';
+        }
+      }
+      // Si el OCR fallo, no guardar — el cargador debe reintentar
+      if (ocrError && !shared.bulkMode) {
+        // Borrar la foto que ya se subio
+        await supabase.storage.from('invoice-photos').remove([photo_path]);
+        return { ok: false, error: ocrError, ocrFailed: true };
       }
       setStatusFn && setStatusFn('Guardando...');
       const initialState = shared.conOc ? 'con_admin' : 'en_buzon';
@@ -919,6 +937,10 @@ function UploadForm({ profile, roles, costCenters, allProfiles = [], onDone }) {
       setFile(null); setConcepto(''); setTotal(''); setCcId(''); setConOc(false); setOcNumero(''); setCuotas(1); setTarjeta(''); setTitularId(profile.id); setActAsId(profile.id);
       onDone();
       setTimeout(() => setStatus(''), 4000);
+    } else if (r.ocrFailed) {
+      setStatus('');
+      setFile(null);
+      setOcrWarning(r.error);
     } else {
       alert('Error: ' + r.error);
     }
@@ -1024,6 +1046,13 @@ function UploadForm({ profile, roles, costCenters, allProfiles = [], onDone }) {
         <label className="flex items-start gap-2 cursor-pointer"><input type="checkbox" checked={conOc} onChange={e => setConOc(e.target.checked)} className="mt-1" /><div><div className="font-medium text-sm">La factura ya tiene una OC asociada</div><div className="text-xs text-slate-500">Va directo a Administracion (saltea comprador).</div></div></label>
         {conOc && <div className="mt-2"><label className="block text-xs text-slate-500 mb-1">Numero de OC</label><input value={ocNumero} onChange={e => setOcNumero(e.target.value)} className="w-full border rounded px-2 py-1" placeholder="Ej: OC-2026-0123" /></div>}
       </div>
+      {ocrWarning && (
+        <div className="rounded-lg border-2 border-rose-300 bg-rose-50 p-4 space-y-3">
+          <div className="font-semibold text-rose-800">No se pudo leer la factura</div>
+          <div className="text-sm text-rose-700 whitespace-pre-line">{ocrWarning}</div>
+          <button type="button" onClick={() => setOcrWarning('')} className="px-4 py-2 bg-rose-600 text-white rounded text-sm font-medium hover:bg-rose-700">Entendido, voy a sacar otra foto</button>
+        </div>
+      )}
       {status && <div className="text-sm p-3 rounded bg-emerald-50 text-emerald-800">{status}</div>}
       <button disabled={busy} className="px-4 py-2 bg-slate-900 text-white rounded font-medium disabled:opacity-50">{busy ? 'Procesando...' : 'Enviar'}</button>
     </form>
