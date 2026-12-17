@@ -1,7 +1,7 @@
 import { useState, useMemo, useEffect, useCallback, useRef } from 'react';
 import { supabase } from './supabaseClient';
 import { useSession, useProfile } from './lib/auth';
-import { useInvoices, useCostCenters, useProfiles, useTarjetas, asignarTarjetas, useOrdenesCompra, buscarOCporProveedor, useIncidentes, crearIncidente, actualizarIncidente, uploadInvoicePhoto, fileToBase64, runOCR, logEvent, adminCreateUser, adminResetPassword, adminDeleteUser , adminTangoImport, useCashFlowRows, useImportBatches, useClients, usePedidosAbiertos, useExcepciones, resolverExcepcion, actualizarVigenciaPedido } from './lib/db';
+import { useInvoices, useCostCenters, useProfiles, useTarjetas, asignarTarjetas, useOrdenesCompra, buscarOCporProveedor, useIncidentes, crearIncidente, actualizarIncidente, uploadInvoicePhoto, resizeImage, fileToBase64, runOCR, logEvent, adminCreateUser, adminResetPassword, adminDeleteUser , adminTangoImport, useCashFlowRows, useImportBatches, useClients, usePedidosAbiertos, useExcepciones, resolverExcepcion, actualizarVigenciaPedido, useOcrUsage } from './lib/db';
 import { Login } from './components/Login';
 import { InvoiceForm, money } from './components/InvoiceForm';
 import BancoMacroSheet from './components/BancoMacroSheet';
@@ -189,12 +189,52 @@ function AdminConfig() {
   return (
     <div className="space-y-4">
       <div className="flex gap-2 border-b">
-        {[['usuarios', 'Usuarios'], ['centros', 'Centros de costo']].map(([k, l]) => (
+        {[['usuarios', 'Usuarios'], ['centros', 'Centros de costo'], ['costos-ocr', 'Costos OCR']].map(([k, l]) => (
           <button key={k} onClick={() => setTab(k)} className={`px-3 py-2 text-sm font-medium border-b-2 -mb-px ${tab === k ? 'border-slate-900 text-slate-900' : 'border-transparent text-slate-500 hover:text-slate-700'}`}>{l}</button>
         ))}
       </div>
       {tab === 'usuarios' && <AdminUsuarios />}
       {tab === 'centros' && <AdminCentros />}
+      {tab === 'costos-ocr' && <AdminCostosOCR />}
+    </div>
+  );
+}
+
+function AdminCostosOCR() {
+  const { data: usage } = useOcrUsage();
+  if (!usage) return <div className="text-sm text-slate-500">Cargando...</div>;
+  const pct = usage.cap > 0 ? Math.round(usage.month / usage.cap * 100) : 0;
+  const barColor = pct >= 100 ? 'bg-rose-500' : pct >= 80 ? 'bg-amber-500' : 'bg-emerald-500';
+  return (
+    <div className="space-y-4">
+      <div className="bg-white rounded-xl border p-4 space-y-3">
+        <div className="font-semibold text-slate-900">Consumo OCR</div>
+        <div className="grid grid-cols-2 md:grid-cols-4 gap-3">
+          <div className="bg-slate-50 rounded-lg p-3"><div className="text-xs text-slate-500">Hoy</div><div className="text-lg font-semibold">USD {usage.today.toFixed(4)}</div></div>
+          <div className="bg-slate-50 rounded-lg p-3"><div className="text-xs text-slate-500">Ultimos 7 dias</div><div className="text-lg font-semibold">USD {usage.week.toFixed(4)}</div></div>
+          <div className="bg-slate-50 rounded-lg p-3"><div className="text-xs text-slate-500">Este mes</div><div className="text-lg font-semibold">USD {usage.month.toFixed(4)}</div><div className="text-xs text-slate-400">{usage.count_month} facturas</div></div>
+          <div className="bg-slate-50 rounded-lg p-3"><div className="text-xs text-slate-500">Historico</div><div className="text-lg font-semibold">USD {usage.total.toFixed(4)}</div></div>
+        </div>
+        <div>
+          <div className="flex justify-between text-xs text-slate-500 mb-1"><span>Tope mensual</span><span>USD {usage.month.toFixed(2)} / {usage.cap.toFixed(2)}</span></div>
+          <div className="h-3 bg-slate-100 rounded-full overflow-hidden"><div className={`h-full ${barColor} rounded-full transition-all`} style={{ width: Math.min(pct, 100) + '%' }} /></div>
+          {pct >= 100 && <div className="text-xs text-rose-600 mt-1 font-medium">Se alcanzo el tope. Las facturas se guardan pero sin lectura automatica hasta el proximo mes.</div>}
+          {pct >= 80 && pct < 100 && <div className="text-xs text-amber-600 mt-1">Atencion: se uso el {pct}% del tope mensual.</div>}
+        </div>
+      </div>
+      {usage.rows.length > 0 && (
+        <div className="bg-white rounded-xl border overflow-hidden">
+          <div className="px-4 py-2 font-semibold text-sm text-slate-900 border-b">Ultimas lecturas</div>
+          <div className="max-h-64 overflow-auto">
+            <table className="w-full text-xs">
+              <thead className="bg-slate-50 sticky top-0"><tr><th className="text-left px-3 py-1.5">Fecha</th><th className="text-left px-3 py-1.5">Modelo</th><th className="text-right px-3 py-1.5">Tokens</th><th className="text-right px-3 py-1.5">Costo</th></tr></thead>
+              <tbody>{usage.rows.slice(0, 50).map((r, i) => (
+                <tr key={i} className="border-t"><td className="px-3 py-1.5 text-slate-500">{(r.created_at||'').replace('T',' ').slice(0,16)}</td><td className="px-3 py-1.5">{(r.model||'').replace('claude-','')}</td><td className="px-3 py-1.5 text-right tabular-nums">{(r.input_tokens||0)+(r.output_tokens||0)}</td><td className="px-3 py-1.5 text-right tabular-nums">USD {(r.cost_usd||0).toFixed(4)}</td></tr>
+              ))}</tbody>
+            </table>
+          </div>
+        </div>
+      )}
     </div>
   );
 }
@@ -808,16 +848,18 @@ function UploadForm({ profile, roles, costCenters, allProfiles = [], onDone }) {
   // registra evento, guarda learning_inbox restantes. Devuelve {ok, invoice_id?, error?}.
   async function processInvoiceFile(f, shared, setStatusFn) {
     try {
+      setStatusFn && setStatusFn('Optimizando foto...');
+      const resized = await resizeImage(f);
       setStatusFn && setStatusFn('Subiendo foto...');
-      const photo_path = await uploadInvoicePhoto(f, profile.id);
+      const photo_path = await uploadInvoicePhoto(resized, profile.id);
       let ocrFields = {};
       let conceptosNoClasif = [];
       let ocrWarning = null;
       if (shared.tipoCarga === 'factura') {
         setStatusFn && setStatusFn('Leyendo factura...');
         try {
-          const b64 = await fileToBase64(f);
-          const d = await runOCR(b64, f.type || 'image/jpeg');
+          const b64 = await fileToBase64(resized);
+          const d = await runOCR(b64, resized.type || 'image/jpeg');
           ocrFields = {
             tipo_comprobante: d.tipoComprobante || null, nro_comprobante: d.nroComprobante || null,
             razon_social: d.razonSocial || null, cuit: d.cuit || null, fecha_emision: d.fechaEmision || null,

@@ -99,33 +99,52 @@ Deno.serve(async (req) => {
       ? { type: 'document', source: { type: 'base64', media_type: 'application/pdf', data: imageBase64 } }
       : { type: 'image', source: { type: 'base64', media_type: mimeType, data: imageBase64 } };
 
-    const anthropicRes = await fetch('https://api.anthropic.com/v1/messages', {
-      method: 'POST',
-      headers: {
-        'x-api-key': apiKey,
-        'anthropic-version': '2023-06-01',
-        'Content-Type': 'application/json',
-      },
-      body: JSON.stringify({
-        model: 'claude-sonnet-4-5',
-        max_tokens: 2048,
-        messages: [{
-          role: 'user',
-          content: [contentBlock, { type: 'text', text: PROMPT }],
-        }],
-      }),
-    });
+    const MODELS = ['claude-sonnet-4-5', 'claude-sonnet-4-20250514', 'claude-haiku-4-20250414'];
+    let anthropicData = null;
+    let usedModel = MODELS[0];
+    let lastError = '';
 
-    if (!anthropicRes.ok) {
-      const errorText = await anthropicRes.text();
+    for (const model of MODELS) {
+      const anthropicRes = await fetch('https://api.anthropic.com/v1/messages', {
+        method: 'POST',
+        headers: {
+          'x-api-key': apiKey,
+          'anthropic-version': '2023-06-01',
+          'Content-Type': 'application/json',
+        },
+        body: JSON.stringify({
+          model,
+          max_tokens: 2048,
+          messages: [{
+            role: 'user',
+            content: [contentBlock, { type: 'text', text: PROMPT }],
+          }],
+        }),
+      });
+
+      if (anthropicRes.ok) {
+        anthropicData = await anthropicRes.json();
+        usedModel = model;
+        break;
+      }
+      lastError = await anthropicRes.text();
+      if (anthropicRes.status === 401) {
+        return new Response(
+          JSON.stringify({ error: 'API key invalida o sin credito', details: lastError }),
+          { status: 502, headers: { ...corsHeaders, 'Content-Type': 'application/json' } }
+        );
+      }
+    }
+
+    if (!anthropicData) {
       return new Response(
-        JSON.stringify({ error: 'Anthropic API error', status: anthropicRes.status, details: errorText }),
+        JSON.stringify({ error: 'Todos los modelos fallaron', details: lastError }),
         { status: 502, headers: { ...corsHeaders, 'Content-Type': 'application/json' } }
       );
     }
 
-    const anthropicData = await anthropicRes.json();
-    const textParts = (anthropicData.content || []).filter((c) => c.type === 'text').map((c) => c.text || '');
+    const usage = anthropicData.usage || {};
+    const textParts = (anthropicData.content || []).filter((c: any) => c.type === 'text').map((c: any) => c.text || '');
     const rawText = textParts.join('').trim();
 
     const cleaned = rawText.replace(/^```json\s*/i, '').replace(/^```\s*/i, '').replace(/```\s*$/i, '').trim();
@@ -145,7 +164,7 @@ Deno.serve(async (req) => {
     }
 
     return new Response(
-      JSON.stringify({ ok: true, data: extracted }),
+      JSON.stringify({ ok: true, data: extracted, usage: { input_tokens: usage.input_tokens || 0, output_tokens: usage.output_tokens || 0, model: usedModel } }),
       { headers: { ...corsHeaders, 'Content-Type': 'application/json' } }
     );
   } catch (err) {

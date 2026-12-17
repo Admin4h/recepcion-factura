@@ -128,6 +128,27 @@ export async function getPhotoUrl(path) {
   return data?.signedUrl || null;
 }
 
+const MAX_IMG_PX = 1500;
+export async function resizeImage(file) {
+  if (file.type === 'application/pdf') return file;
+  return new Promise((resolve) => {
+    const img = new Image();
+    img.onload = () => {
+      const { width: w, height: h } = img;
+      if (w <= MAX_IMG_PX && h <= MAX_IMG_PX) { resolve(file); return; }
+      const scale = MAX_IMG_PX / Math.max(w, h);
+      const nw = Math.round(w * scale), nh = Math.round(h * scale);
+      const c = document.createElement('canvas'); c.width = nw; c.height = nh;
+      c.getContext('2d').drawImage(img, 0, 0, nw, nh);
+      c.toBlob(blob => {
+        resolve(new File([blob], file.name, { type: 'image/jpeg' }));
+      }, 'image/jpeg', 0.85);
+    };
+    img.onerror = () => resolve(file);
+    img.src = URL.createObjectURL(file);
+  });
+}
+
 export async function fileToBase64(file) {
   return new Promise((resolve, reject) => {
     const reader = new FileReader();
@@ -141,7 +162,19 @@ export async function fileToBase64(file) {
   });
 }
 
+const OCR_MONTHLY_CAP_USD = 5;
+
+export async function checkOcrBudget() {
+  const now = new Date();
+  const monthStart = `${now.getFullYear()}-${String(now.getMonth()+1).padStart(2,'0')}-01`;
+  const { data } = await supabase.from('ocr_usage').select('cost_usd').gte('created_at', monthStart);
+  const spent = (data || []).reduce((s, r) => s + (r.cost_usd || 0), 0);
+  return { spent: Math.round(spent * 10000) / 10000, cap: OCR_MONTHLY_CAP_USD, remaining: Math.round((OCR_MONTHLY_CAP_USD - spent) * 10000) / 10000, blocked: spent >= OCR_MONTHLY_CAP_USD, warning: spent >= OCR_MONTHLY_CAP_USD * 0.8 };
+}
+
 export async function runOCR(base64, mimeType) {
+  const budget = await checkOcrBudget();
+  if (budget.blocked) throw new Error('Se alcanzo el tope mensual de OCR (USD ' + OCR_MONTHLY_CAP_USD + '). Las facturas se guardan con la foto pero sin lectura automatica.');
   const res = await fetch('https://vuhjqjdpqievjdbacoge.supabase.co/functions/v1/ocr-factura', {
     method: 'POST',
     headers: {
@@ -154,7 +187,36 @@ export async function runOCR(base64, mimeType) {
   if (!res.ok) throw new Error('OCR ' + res.status);
   const j = await res.json();
   if (j.error) throw new Error(j.error);
+  const usage = j.usage || {};
+  const inputTokens = usage.input_tokens || 3100;
+  const outputTokens = usage.output_tokens || 500;
+  const model = usage.model || 'claude-sonnet-4-5';
+  const costUsd = (inputTokens * 3 / 1000000) + (outputTokens * 15 / 1000000);
+  await supabase.from('ocr_usage').insert({ model, input_tokens: inputTokens, output_tokens: outputTokens, cost_usd: Math.round(costUsd * 10000) / 10000 }).catch(() => {});
   return j.data;
+}
+
+export function useOcrUsage() {
+  const [data, setData] = useState(null);
+  const reload = useCallback(async () => {
+    const now = new Date();
+    const monthStart = `${now.getFullYear()}-${String(now.getMonth()+1).padStart(2,'0')}-01`;
+    const weekAgo = new Date(now - 7*24*60*60*1000).toISOString();
+    const today = now.toISOString().slice(0, 10);
+    const { data: rows } = await supabase.from('ocr_usage').select('*').order('created_at', { ascending: false });
+    if (!rows) { setData({ today: 0, week: 0, month: 0, total: 0, cap: OCR_MONTHLY_CAP_USD, count_month: 0, rows: [] }); return; }
+    let dToday = 0, dWeek = 0, dMonth = 0, dTotal = 0, cMonth = 0;
+    for (const r of rows) {
+      const c = r.cost_usd || 0;
+      dTotal += c;
+      if (r.created_at >= monthStart) { dMonth += c; cMonth++; }
+      if (r.created_at >= weekAgo) dWeek += c;
+      if ((r.created_at || '').slice(0, 10) === today) dToday += c;
+    }
+    setData({ today: Math.round(dToday*10000)/10000, week: Math.round(dWeek*10000)/10000, month: Math.round(dMonth*10000)/10000, total: Math.round(dTotal*10000)/10000, cap: OCR_MONTHLY_CAP_USD, count_month: cMonth, rows });
+  }, []);
+  useEffect(() => { reload(); }, [reload]);
+  return { data, reload };
 }
 
 export async function logEvent(invoiceId, actorId, action, note) {
