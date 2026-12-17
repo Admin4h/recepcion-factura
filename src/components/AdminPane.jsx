@@ -15,16 +15,11 @@ export default function AdminPane({ profile, roles }) {
     supabase.from('learning_inbox').select('id', { count: 'exact', head: true }).eq('status', 'new').then(({ count }) => setPendConcepts(count || 0));
     supabase.from('facturas_sin_oc').select('id', { count: 'exact', head: true }).neq('estado', 'Cerrada').then(({ count }) => setIncidentesCount(count || 0));
   }, [sub]);
-  const buzonCount = allInvoices.filter(i => i.state === 'en_buzon').length;
-  const conAdminCount = allInvoices.filter(i => i.state === 'con_admin').length;
+  const recepcionCount = allInvoices.filter(i => ['en_buzon', 'con_admin'].includes(i.state)).length;
   const NAV = [
     { id: 'tablero', label: 'Tablero', icon: '📊' },
-    { id: 'facturas', label: 'Buzón de ingreso', icon: '📥', badge: buzonCount || null },
-    { id: 'verificar-oc', label: 'Verificar OC ref.', icon: '👁', badge: conAdminCount || null },
-    { id: 'incidentes', label: 'Facturas sin OC', icon: '📋', badge: incidentesCount || null },
-    { id: 'pagos', label: 'Pagos', icon: '💳', soon: true },
-    { id: 'cargar-tc', label: 'Cargar sist. TC/Ef', icon: '🗄', soon: true },
-    { id: 'cargar-resto', label: 'Cargar sist. Resto', icon: '🗄', soon: true },
+    { id: 'recepcion', label: 'Recepción', icon: '📥', badge: recepcionCount || null },
+    { id: 'incidentes', label: 'Sin OC', icon: '📋', badge: incidentesCount || null },
     { id: 'conceptos', label: 'A clasificar', icon: '✨', badge: pendConcepts || null },
     { id: 'config', label: 'Configuración', icon: '⚙️' },
   ];
@@ -47,13 +42,12 @@ export default function AdminPane({ profile, roles }) {
         <div className="mb-4">
           <h1 className="text-2xl font-bold text-slate-900">{active.label}</h1>
           {sub === 'tablero' && <div className="text-sm text-slate-500 mt-0.5">Indicadores para hacer seguimiento del proceso.</div>}
+          {sub === 'recepcion' && <div className="text-sm text-slate-500 mt-0.5">Todos los comprobantes. Verificar OC y derivar al comprador si no tiene.</div>}
           {sub === 'conceptos' && <div className="text-sm text-slate-500 mt-0.5">Conceptos que el OCR no supo dónde encajar. Al mapear uno, se aplica a todas las facturas que vengan.</div>}
-          {sub === 'verificar-oc' && <div className="text-sm text-slate-500 mt-0.5">Facturas con estado "con_admin" para verificar si tienen orden de compra asociada.</div>}
           {sub === 'incidentes' && <div className="text-sm text-slate-500 mt-0.5">Facturas sin orden de compra en el sistema.</div>}
         </div>
         {sub === 'tablero' && <AdminTablero />}
-        {sub === 'facturas' && <AdminFacturas profile={profile} roles={roles} />}
-        {sub === 'verificar-oc' && <VerificarOC profile={profile} roles={roles} />}
+        {sub === 'recepcion' && <Recepcion profile={profile} roles={roles} />}
         {sub === 'incidentes' && <IncidentesOC profile={profile} roles={roles} />}
         {sub === 'conceptos' && <AdminConceptos />}
         {sub === 'config' && <AdminConfig />}
@@ -176,31 +170,21 @@ function AdminTablero() {
   );
 }
 
-function AdminFacturas({ profile, roles }) {
+function Recepcion({ profile, roles }) {
   const { rows: costCenters } = useCostCenters();
   const { rows: all, reload } = useInvoices();
-  const { rows: buyers } = useProfiles();
-  const buyersList = buyers.filter(b => (b.user_roles || []).some(r => r.role === 'comprador' || r.role === 'administracion'));
-  const [selected, setSelected] = useState(null);
-  const [filter, setFilter] = useState('todas');
-  const filtered = filter === 'todas' ? all : all.filter(i => i.state === filter);
-  return (
-    <div className="space-y-4">
-      <div className="flex gap-2 flex-wrap">{[['todas','Todas'],['en_buzon','En buzon'],['con_comprador','Con comprador'],['con_admin','Con admin'],['aprobada','Aprobadas'],['rechazada','Rechazadas']].map(([k,l]) => <button key={k} onClick={() => setFilter(k)} className={`px-2 py-1 rounded text-xs ${filter === k ? 'bg-slate-800 text-white' : 'bg-white border'}`}>{l}</button>)}</div>
-      <InvoiceList rows={filtered} onOpen={setSelected} showState />
-      {selected && <InvoiceForm invoice={selected} siblings={filtered} costCenters={costCenters} buyers={buyersList} currentProfile={profile} roles={roles} viewAs="admin" onSave={reload} onClose={() => setSelected(null)} onNavigate={setSelected} />}
-    </div>
-  );
-}
-
-function VerificarOC({ profile, roles }) {
-  const { rows: costCenters } = useCostCenters();
   const { rows: allProfiles } = useProfiles();
-  const { rows: allInvoices, reload } = useInvoices({ state: 'con_admin' });
   const buyersList = allProfiles.filter(b => (b.user_roles || []).some(r => r.role === 'comprador' || r.role === 'administracion'));
   const [selected, setSelected] = useState(null);
+  const [filter, setFilter] = useState('pendientes');
   const [ocResults, setOcResults] = useState({});
   const [checking, setChecking] = useState(null);
+
+  const filtered = useMemo(() => {
+    if (filter === 'todas') return all;
+    if (filter === 'pendientes') return all.filter(i => ['en_buzon', 'con_admin'].includes(i.state));
+    return all.filter(i => i.state === filter);
+  }, [all, filter]);
 
   const verificarOC = async (invoice) => {
     if (!invoice.prov_codigo) {
@@ -214,71 +198,119 @@ function VerificarOC({ profile, roles }) {
     setChecking(null);
   };
 
+  const derivarComprador = async (invoice, compradorId) => {
+    await supabase.from('invoices').update({ state: 'con_comprador', comprador_id: compradorId }).eq('id', invoice.id);
+    await logEvent(invoice.id, profile.id, 'con_comprador', 'Derivado a comprador para crear OC');
+    reload();
+  };
+
   return (
     <div className="space-y-4">
-      {allInvoices.length === 0 && <div className="text-sm text-slate-500 bg-white rounded-xl border p-6 text-center">No hay facturas pendientes de verificar OC.</div>}
-      <div className="bg-white rounded-xl border overflow-hidden">
-        <table className="w-full text-sm">
-          <thead className="bg-slate-50 text-xs text-slate-500"><tr><th className="px-3 py-2 text-left">Fecha</th><th className="px-3 py-2 text-left">Proveedor</th><th className="px-3 py-2 text-left">Cód.</th><th className="px-3 py-2 text-left">Comprobante</th><th className="px-3 py-2 text-right">Total</th><th className="px-3 py-2 text-center">OC</th><th className="px-3 py-2"></th></tr></thead>
-          <tbody>{allInvoices.map(r => {
-            const oc = ocResults[r.id];
-            return (
-              <tr key={r.id} className="border-t hover:bg-slate-50">
-                <td className="px-3 py-2 text-slate-600 whitespace-nowrap">{r.fecha_emision || '-'}</td>
-                <td className="px-3 py-2 font-medium">{r.razon_social || r.concepto || '-'}</td>
-                <td className="px-3 py-2 text-slate-500 text-xs">{r.prov_codigo || '-'}</td>
-                <td className="px-3 py-2 text-slate-600 whitespace-nowrap">{r.tipo_comprobante ? r.tipo_comprobante + ' ' : ''}{r.nro_comprobante || '-'}</td>
-                <td className="px-3 py-2 text-right font-mono whitespace-nowrap">{money(r.total, r.moneda)}</td>
-                <td className="px-3 py-2 text-center">
-                  {!oc && <button onClick={() => verificarOC(r)} disabled={checking === r.id} className="text-xs px-2 py-1 rounded bg-indigo-50 text-indigo-700 hover:bg-indigo-100 disabled:opacity-50">{checking === r.id ? '...' : 'Verificar'}</button>}
-                  {oc && oc.found && <span className="text-xs px-2 py-0.5 rounded bg-green-100 text-green-700">{oc.msg}</span>}
-                  {oc && !oc.found && <span className="text-xs px-2 py-0.5 rounded bg-red-100 text-red-700">{oc.msg}</span>}
-                </td>
-                <td className="px-3 py-2 text-right"><button onClick={() => setSelected(r)} className="text-indigo-600 hover:underline text-xs">Abrir</button></td>
-              </tr>
-            );
-          })}</tbody>
-        </table>
+      <div className="flex gap-2 flex-wrap">
+        {[['pendientes','Pendientes'],['en_buzon','En buzón'],['con_admin','Con admin'],['con_comprador','Con comprador'],['aprobada','Aprobadas'],['rechazada','Rechazadas'],['todas','Todas']].map(([k,l]) => (
+          <button key={k} onClick={() => setFilter(k)} className={`px-2 py-1 rounded text-xs ${filter === k ? 'bg-slate-800 text-white' : 'bg-white border'}`}>{l} {k === 'pendientes' ? `(${all.filter(i => ['en_buzon','con_admin'].includes(i.state)).length})` : ''}</button>
+        ))}
       </div>
-      {selected && (() => {
-        const oc = ocResults[selected.id];
-        return (
-          <div className="fixed inset-0 z-50 bg-black/40 flex items-start justify-center pt-10 px-4 overflow-auto" onClick={() => setSelected(null)}>
-            <div className="bg-white rounded-xl shadow-xl max-w-2xl w-full p-6 space-y-4" onClick={e => e.stopPropagation()}>
-              <div className="flex justify-between items-start">
-                <div>
-                  <h3 className="font-bold text-lg">{selected.razon_social || selected.concepto}</h3>
-                  <div className="text-sm text-slate-500">{selected.tipo_comprobante} {selected.nro_comprobante} - {money(selected.total, selected.moneda)}</div>
-                </div>
-                <button onClick={() => setSelected(null)} className="text-slate-400 hover:text-slate-700 text-xl">&times;</button>
-              </div>
-              {oc && oc.found && (
-                <div className="space-y-2">
-                  <h4 className="font-semibold text-sm">Órdenes de compra encontradas:</h4>
-                  <table className="w-full text-xs border">
-                    <thead className="bg-slate-50"><tr><th className="px-2 py-1 text-left">OC</th><th className="px-2 py-1 text-left">Descripción</th><th className="px-2 py-1 text-right">Total</th><th className="px-2 py-1">Estado</th></tr></thead>
-                    <tbody>{oc.ocs.map(o => (
+      {filtered.length === 0 && <div className="text-sm text-slate-500 bg-white rounded-xl border p-6 text-center">No hay comprobantes en esta vista.</div>}
+      {filtered.length > 0 && (
+        <div className="bg-white rounded-xl border overflow-x-auto">
+          <table className="w-full text-sm">
+            <thead className="bg-slate-50 text-xs text-slate-500">
+              <tr>
+                <th className="px-3 py-2 text-left">Fecha</th>
+                <th className="px-3 py-2 text-left">Proveedor</th>
+                <th className="px-3 py-2 text-left">Comprobante</th>
+                <th className="px-3 py-2 text-right">Total</th>
+                <th className="px-3 py-2 text-center">Estado</th>
+                <th className="px-3 py-2 text-center">OC</th>
+                <th className="px-3 py-2"></th>
+              </tr>
+            </thead>
+            <tbody>{filtered.map(r => {
+              const oc = ocResults[r.id];
+              const showOC = ['en_buzon', 'con_admin'].includes(r.state);
+              return (
+                <tr key={r.id} className="border-t hover:bg-slate-50">
+                  <td className="px-3 py-2 text-slate-600 whitespace-nowrap">{r.fecha_emision || '-'}</td>
+                  <td className="px-3 py-2 font-medium">{r.razon_social || r.concepto || '-'}</td>
+                  <td className="px-3 py-2 text-slate-600 whitespace-nowrap">{r.tipo_comprobante ? r.tipo_comprobante + ' ' : ''}{r.nro_comprobante || '-'}</td>
+                  <td className="px-3 py-2 text-right font-mono whitespace-nowrap">{money(r.total, r.moneda)}</td>
+                  <td className="px-3 py-2 text-center"><StateBadge state={r.state} /></td>
+                  <td className="px-3 py-2 text-center">
+                    {showOC && !oc && <button onClick={(e) => { e.stopPropagation(); verificarOC(r); }} disabled={checking === r.id} className="text-xs px-2 py-1 rounded bg-indigo-50 text-indigo-700 hover:bg-indigo-100 disabled:opacity-50">{checking === r.id ? '...' : 'Verificar'}</button>}
+                    {oc && oc.found && <span className="text-xs px-2 py-0.5 rounded bg-green-100 text-green-700">{oc.msg}</span>}
+                    {oc && !oc.found && <span className="text-xs px-2 py-0.5 rounded bg-red-100 text-red-700">{oc.msg}</span>}
+                    {!showOC && r.con_oc && <span className="text-xs px-2 py-0.5 rounded bg-green-100 text-green-700">Con OC</span>}
+                  </td>
+                  <td className="px-3 py-2 text-right"><button onClick={() => setSelected(r)} className="text-indigo-600 hover:underline text-xs">Abrir</button></td>
+                </tr>
+              );
+            })}</tbody>
+          </table>
+        </div>
+      )}
+      {selected && <RecepcionDetalle invoice={selected} ocResult={ocResults[selected.id]} buyersList={buyersList} costCenters={costCenters} profile={profile} roles={roles} onVerificar={() => verificarOC(selected)} onDerivar={derivarComprador} onReload={reload} onClose={() => setSelected(null)} filtered={filtered} onNavigate={setSelected} />}
+    </div>
+  );
+}
+
+function RecepcionDetalle({ invoice, ocResult, buyersList, costCenters, profile, roles, onVerificar, onDerivar, onReload, onClose, filtered, onNavigate }) {
+  const [compradorId, setCompradorId] = useState('');
+  const showOCActions = ['en_buzon', 'con_admin'].includes(invoice.state);
+
+  if (!showOCActions) {
+    return <InvoiceForm invoice={invoice} siblings={filtered} costCenters={costCenters} buyers={buyersList} currentProfile={profile} roles={roles} viewAs="admin" onSave={onReload} onClose={onClose} onNavigate={onNavigate} />;
+  }
+
+  return (
+    <div className="fixed inset-0 z-50 bg-black/40 flex items-start justify-center pt-10 px-4 overflow-auto" onClick={onClose}>
+      <div className="bg-white rounded-xl shadow-xl max-w-2xl w-full p-6 space-y-4" onClick={e => e.stopPropagation()}>
+        <div className="flex justify-between items-start">
+          <div>
+            <h3 className="font-bold text-lg">{invoice.razon_social || invoice.concepto}</h3>
+            <div className="text-sm text-slate-500">{invoice.tipo_comprobante} {invoice.nro_comprobante} - {money(invoice.total, invoice.moneda)}</div>
+            <div className="mt-1"><StateBadge state={invoice.state} /></div>
+          </div>
+          <button onClick={onClose} className="text-slate-400 hover:text-slate-700 text-xl">&times;</button>
+        </div>
+
+        {!ocResult && (
+          <button onClick={onVerificar} className="px-4 py-2 rounded-lg bg-indigo-600 text-white text-sm hover:bg-indigo-700">Verificar OC</button>
+        )}
+
+        {ocResult && ocResult.found && (
+          <div className="space-y-2">
+            <h4 className="font-semibold text-sm">Órdenes de compra encontradas:</h4>
+            <table className="w-full text-xs border">
+              <thead className="bg-slate-50"><tr><th className="px-2 py-1 text-left">OC</th><th className="px-2 py-1 text-left">Descripción</th><th className="px-2 py-1 text-right">Total</th><th className="px-2 py-1">Estado</th></tr></thead>
+                    <tbody>{ocResult.ocs.map(o => (
                       <tr key={o.id} className="border-t"><td className="px-2 py-1 font-mono">{o.oc_numero}</td><td className="px-2 py-1">{o.descripcion}</td><td className="px-2 py-1 text-right font-mono">{money(o.total_ars)}</td><td className="px-2 py-1 text-center"><span className={`px-1.5 py-0.5 rounded text-[10px] ${o.estado_oc === 'CUMPLIDA' ? 'bg-green-100 text-green-700' : o.estado_oc === 'AUTORIZADA' ? 'bg-blue-100 text-blue-700' : 'bg-slate-100 text-slate-600'}`}>{o.estado_oc}</span></td></tr>
                     ))}</tbody>
                   </table>
-                  <button onClick={async () => { await supabase.from('invoices').update({ state: 'aprobada', con_oc: true }).eq('id', selected.id); await logEvent(selected.id, profile.id, 'aprobada', 'OC verificada'); reload(); setSelected(null); }} className="px-4 py-2 rounded-lg bg-green-600 text-white text-sm hover:bg-green-700">Aprobar (OC verificada)</button>
+                  <button onClick={async () => { await supabase.from('invoices').update({ state: 'aprobada', con_oc: true }).eq('id', invoice.id); await logEvent(invoice.id, profile.id, 'aprobada', 'OC verificada'); onReload(); onClose(); }} className="px-4 py-2 rounded-lg bg-green-600 text-white text-sm hover:bg-green-700">Aprobar (OC verificada)</button>
                 </div>
               )}
-              {oc && !oc.found && (
-                <div className="space-y-3">
-                  <div className="bg-amber-50 border border-amber-200 rounded-lg p-3 text-sm text-amber-800">No se encontraron órdenes de compra para este proveedor ({selected.prov_codigo || 'sin código'}).</div>
-                  <button onClick={async () => {
-                    await crearIncidente({ invoice_id: selected.id, proveedor_cod: selected.prov_codigo, proveedor: selected.razon_social || selected.concepto, nro_factura: (selected.tipo_comprobante || '') + ' ' + (selected.nro_comprobante || ''), fecha_factura: selected.fecha_emision, monto: selected.total, moneda: selected.moneda, creado_por: profile.nombre });
-                    await logEvent(selected.id, profile.id, 'incidente', 'Sin OC - derivado a Incidentes');
-                    reload(); setSelected(null);
-                  }} className="px-4 py-2 rounded-lg bg-amber-600 text-white text-sm hover:bg-amber-700">Enviar a Incidentes</button>
-                </div>
+
+        {ocResult && !ocResult.found && (
+          <div className="space-y-3">
+            <div className="bg-amber-50 border border-amber-200 rounded-lg p-3 text-sm text-amber-800">No se encontraron órdenes de compra para este proveedor ({invoice.prov_codigo || 'sin código'}).</div>
+            <div className="flex gap-2 flex-wrap">
+              <button onClick={async () => {
+                await crearIncidente({ invoice_id: invoice.id, proveedor_cod: invoice.prov_codigo, proveedor: invoice.razon_social || invoice.concepto, nro_factura: (invoice.tipo_comprobante || '') + ' ' + (invoice.nro_comprobante || ''), fecha_factura: invoice.fecha_emision, monto: invoice.total, moneda: invoice.moneda, creado_por: profile.nombre });
+                await logEvent(invoice.id, profile.id, 'incidente', 'Sin OC - derivado a Incidentes');
+                onReload(); onClose();
+              }} className="px-4 py-2 rounded-lg bg-amber-600 text-white text-sm hover:bg-amber-700">Enviar a Sin OC</button>
+              {buyersList.length > 0 && (
+                <select value={compradorId} onChange={e => setCompradorId(e.target.value)} className="border rounded-lg px-3 py-2 text-sm">
+                  <option value="">Derivar a comprador...</option>
+                  {buyersList.map(b => <option key={b.id} value={b.id}>{b.nombre}</option>)}
+                </select>
               )}
-              {!oc && <div className="text-sm text-slate-500">Haga clic en "Verificar" en la tabla para buscar OC de este proveedor.</div>}
+              {compradorId && <button onClick={() => { onDerivar(invoice, compradorId); onClose(); }} className="px-4 py-2 rounded-lg bg-blue-600 text-white text-sm hover:bg-blue-700">Derivar</button>}
             </div>
           </div>
-        );
-      })()}
+        )}
+      </div>
     </div>
   );
 }
